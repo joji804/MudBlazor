@@ -1,0 +1,69 @@
+﻿@namespace MudBlazor
+@using MudBlazor.Resources
+@typeparam T
+@inherits MudComponentBase
+@inject InternalMudLocalizer Localizer
+
+<div class="mud-chip-container"
+     id="@_chipContainerId"
+     @onkeydown="@HandleKeyDownAsync">
+    @{
+        OpenElement(__builder);
+        RenderContent(__builder);
+        __builder.CloseElement();
+    }
+</div>
+
+@code {
+    private void RenderContent(RenderTreeBuilder __builder)
+    {
+        if (AvatarContent is not null)
+        {
+            @AvatarContent
+        }
+        else if (!string.IsNullOrEmpty(Icon) && !ShowCheckMark)
+        {
+            <MudIcon Disabled="@Disabled" Icon="@Icon" Class="mud-chip-icon" Size="MudBlazor.Size.Small" Color="@GetIconColor()" />
+        }
+        else if (ShowCheckMark)
+        {
+            <MudIcon Disabled="@Disabled" Icon="@GetCheckedIcon()" Class="mud-chip-icon" Size="MudBlazor.Size.Small" />
+        }
+        <span class="mud-chip-content">
+            @if (ChildContent is null)
+            {
+                @if(Text is null) {
+                    @($"{Value}")
+                }
+                else {
+                    @Text
+                }
+            }
+            else
+            {
+                @ChildContent
+            }
+            @if (IsClosable && IsClickable)
+            {
+                @* A button inside the chip's button would be a nested interactive control (WCAG 4.1.2), which screen readers can't reach on its own.
+                   The icon is a mouse target only; Delete and Backspace close the focused chip from the keyboard. *@
+                <span class="mud-chip-close-button mud-ripple"
+                      aria-hidden="true"
+                      @onclick="this.AsNonRenderingEventHandler<MouseEventArgs>(OnCloseAsync)"
+                      @onclick:stopPropagation="true">
+                    <MudIcon Icon="@GetCloseIcon()" Size="MudBlazor.Size.Small" />
+                </span>
+            }
+            else if (IsClosable)
+            {
+                <MudIconButton Class="mud-chip-close-button"
+                               Icon="@GetCloseIcon()"
+                               OnClick="OnCloseAsync"
+                               Size="MudBlazor.Size.Small"
+                               Disabled="@Disabled"
+                               aria-label="@Localizer[LanguageResource.MudChip_Close]"
+                               tabindex="-1"/>
+            }
+        </span>
+    }
+}

@@ -1,0 +1,9 @@
+﻿@namespace MudBlazor
+@inherits MudAppBar
+
+@if (Visible)
+{
+    <SectionContent SectionId="@ContextualActionBar">
+        @ContextualContent
+    </SectionContent>
+}

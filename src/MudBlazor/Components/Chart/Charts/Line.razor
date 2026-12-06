@@ -1,0 +1,205 @@
+﻿@namespace MudBlazor.Charts
+
+@inherits MudAxisLineChartBase<T, LineChartOptions>
+
+@typeparam T
+
+@if (!IsOverlayChart)
+{
+    <div @attributes="UserAttributes" class="@Classname">
+        <BaseAxisChart T="T"
+                       TChartOptions="LineChartOptions"
+                       AxisChanged="AxisChanged"
+                       ElementRefChanged="SetElementReference"
+                       Width="@Width"
+                       Height="@Height"
+                       ViewBoxWidth="_boundWidth"
+                       ViewBoxHeight="_boundHeight"
+                       @bind-XAxisLabelSize="XAxisLabelSize"
+                       @bind-YAxisLabelSize="YAxisLabelSize"
+                       MatchBoundsToSize="@MatchBoundsToSize"
+                       ChartClass="mud-chart-line"
+                       ChartSeries="@ChartSeries"
+                       ChartLabels="@ChartLabels"
+                       ChartOptions="@ChartOptions"
+                       XAxisTitle="@ChartOptions?.XAxisTitle"
+                       YAxisTitle="@ChartOptions?.YAxisTitle"
+                       ChartType="@ChartType"
+                       SeriesContent="@RenderChartLines()"
+                       TooltipContent="@WithTooltipRoom(RenderTooltip(), DataPointLabelOffset)"
+                       ChildContent="@OverlayContent"
+                       CustomGraphics="@CustomGraphics"
+                       HoveredSegment="@HoveredDataPointPath"
+                       HorizontalLines="@HorizontalLines"
+                       VerticalLines="@VerticalLines"
+                       HorizontalValues="@HorizontalValues"
+                       VerticalValues="@VerticalValues"
+                       UserAttributes="@UserAttributes" />
+
+        <Legend T="T" Data="@Legends" ShowLegend="@ChartOptions?.ShowLegend" CanHideSeries="@CanHideSeries"
+                ChartPalette="@LegendPalette" OnLegendSelected="async (i) => await SetSelectedIndexAsync(i)" />
+    </div>
+}
+
+@code {
+    private const double DataPointStroke = 2d;
+    
+    private double LineStrokeWidth => ChartOptions?.LineStrokeWidth ?? 3;
+    private double DataPointRadius => Math.Max(LineStrokeWidth / 2 + 2, 3);
+    private double DataPointHoverRadius => DataPointRadius + 2;
+    private double DataPointLabelOffset => DataPointHoverRadius + (DataPointStroke / 2d);
+
+    private RenderFragment RenderChartLines() => builder =>
+    {
+        var seq = 0;
+        var dataPointRadius = DataPointRadius.ToStr();
+        var dataPointHoverRadius = DataPointHoverRadius.ToStr();
+
+        foreach (var chartLine in ChartLines)
+        {
+            var series = Series[chartLine.Index];
+            var color = ChartOptions!.ChartPalette?.Length > 0
+                ? ChartOptions.ChartPalette[chartLine.Index % ChartOptions.ChartPalette.Length]
+                : string.Empty;
+            var showDataMarkers = ChartOptions?.ShowDataMarkers ?? false;
+            var isHovered = HoveredDataPointPath?.Index == chartLine.Index;
+            var overrideSettings = GetSeriesDisplayOverride(series);
+            var lineClass = isHovered ? "mud-chart-serie mud-chart-line mud-chart-serie-hovered" : "mud-chart-serie mud-chart-line";
+
+            // Line path
+            builder.OpenElement(seq++, "path");
+            builder.AddAttribute(seq++, "class", lineClass);
+            builder.AddAttribute(seq++, "onclick", GetSeriesClickCallback(chartLine.Index));
+            builder.AddAttribute(seq++, "fill", "none");
+            builder.AddAttribute(seq++, "stroke", color);
+            builder.AddAttribute(seq++, "stroke-opacity", overrideSettings?.StrokeOpacity.ToStr() ?? "1");
+            builder.AddAttribute(seq++, "stroke-width", LineStrokeWidth.ToStr());
+            builder.AddAttribute(seq++, "d", chartLine.Data);
+            builder.CloseElement();
+
+            // Readings with a gap either side have no segment of their own.
+            // They are drawn as zero-length ones on a path of their own, which keeps the round cap they need off the series line.
+            if (ChartDots.TryGetValue(chartLine.Index, out var chartDots))
+            {
+                builder.OpenElement(seq++, "path");
+                builder.AddAttribute(seq++, "class", $"{lineClass} mud-chart-dots");
+                builder.AddAttribute(seq++, "onclick", GetSeriesClickCallback(chartLine.Index));
+                builder.AddAttribute(seq++, "fill", "none");
+                builder.AddAttribute(seq++, "stroke", color);
+                builder.AddAttribute(seq++, "stroke-opacity", overrideSettings?.StrokeOpacity.ToStr() ?? "1");
+                builder.AddAttribute(seq++, "stroke-width", LineStrokeWidth.ToStr());
+                builder.AddAttribute(seq++, "stroke-linecap", "round");
+                builder.AddAttribute(seq++, "d", chartDots.Data);
+                builder.CloseElement();
+            }
+
+            // Area path if applicable
+            var displayType = overrideSettings?.LineDisplayType ?? ChartOptions?.LineDisplayType;
+            if (displayType == LineDisplayType.Area)
+            {
+                var chartArea = ChartAreas[chartLine.Index];
+                builder.OpenElement(seq++, "path");
+                builder.AddAttribute(seq++, "class", lineClass);
+                builder.AddAttribute(seq++, "onclick", GetSeriesClickCallback(chartLine.Index));
+                builder.AddAttribute(seq++, "fill", color);
+                builder.AddAttribute(seq++, "fill-opacity", overrideSettings?.FillOpacity.ToStr() ?? "0.4");
+                builder.AddAttribute(seq++, "d", chartArea.Data);
+                builder.CloseElement();
+            }
+
+            // Data points
+            var pointIndex = -1;
+            var hoveredPoint = isHovered ? HoveredDataPointPath : null;
+            foreach (var item in ChartDataPoints[chartLine.Index])
+            {
+                pointIndex++;
+                var isHoveredPoint = item.Equals(hoveredPoint);
+
+                // The hovered point keeps its marker under the filled hover circle.
+                // Leaving it out shifts the sequence numbers of everything after it, so every later point would be rebuilt on each hover.
+                if (showDataMarkers)
+                {
+                    builder.OpenElement(seq++, "circle");
+                    builder.AddAttribute(seq++, "class", "mud-chart-serie mud-chart-point");
+                    builder.AddAttribute(seq++, "onclick", GetSeriesClickCallback(chartLine.Index));
+                    builder.AddAttribute(seq++, "fill", "none");
+                    builder.AddAttribute(seq++, "stroke", color);
+                    builder.AddAttribute(seq++, "stroke-width", DataPointStroke);
+                    builder.AddAttribute(seq++, "cx", item.CXText);
+                    builder.AddAttribute(seq++, "cy", item.CYText);
+                    builder.AddAttribute(seq++, "r", dataPointRadius);
+                    builder.CloseElement();
+                }
+
+                // Hoverable point (invisible until hovered)
+                if (ChartOptions?.ShowToolTips is not false)
+                {
+                    builder.OpenElement(seq++, "circle");
+                    builder.AddAttribute(seq++, "class", "mud-chart-serie mud-chart-point mud-chart-hover-point");
+                    builder.AddAttribute(seq++, "onclick", GetSeriesClickCallback(chartLine.Index));
+                    builder.AddAttribute(seq++, "fill", isHoveredPoint ? color : null);
+                    builder.AddAttribute(seq++, "stroke", color);
+                    builder.AddAttribute(seq++, "stroke-width", DataPointStroke);
+                    builder.AddAttribute(seq++, "opacity", isHoveredPoint ? 1 : 0);
+                    builder.AddAttribute(seq++, "cx", item.CXText);
+                    builder.AddAttribute(seq++, "cy", item.CYText);
+                    builder.AddAttribute(seq++, "r", dataPointHoverRadius);
+                    builder.AddAttribute(seq++, "onmouseover", GetDataPointMouseOverCallback(chartLine.Index, pointIndex));
+                    builder.AddAttribute(seq++, "onmouseout", DataPointMouseOutCallback);
+                    builder.CloseElement();
+                }
+            }
+        }
+    };
+
+    private RenderFragment RenderTooltip() => builder =>
+    {
+        if (HoveredDataPointPath is null)
+            return;
+
+        var seq = 0;
+
+        var seriesIndex = HoveredDataPointPath.Index;
+        var color = ChartOptions!.ChartPalette?.Length > 0
+                        ? ChartOptions.ChartPalette.GetValue(seriesIndex % ChartOptions.ChartPalette.Length)?.ToString() ?? string.Empty
+                        : string.Empty;
+
+        var (tooltipX, tooltipY) = TooltipPositionFunc?.Invoke(HoveredDataPointPath) is { } pos
+            ? (pos.X, pos.Y)
+            : (HoveredDataPointPath.LabelX, HoveredDataPointPath.LabelY - DataPointLabelOffset);
+
+        if (TooltipTemplate is not null)
+        {
+            builder.OpenElement(seq++, "g");
+            builder.AddAttribute(seq++, "class", "mud-chart-tooltip");
+            builder.AddAttribute(seq++, "transform", $"translate({tooltipX.ToStr()},{tooltipY.ToStr()})");
+            builder.AddContent(seq++, TooltipTemplate((HoveredDataPointPath, color)));
+            builder.CloseElement();
+        }
+        else
+        {
+            var series = Series[seriesIndex];
+            var tooltipTitleFormat = series.TooltipTitleFormat ?? ChartOptions.TooltipTitleFormat;
+            var tooltipSubtitleFormat = series.TooltipSubtitleFormat ?? ChartOptions.TooltipSubtitleFormat;
+
+            if (!string.IsNullOrWhiteSpace(tooltipTitleFormat))
+            {
+                var tooltipTitle = FormatTooltip(tooltipTitleFormat, series, HoveredDataPointPath);
+                var tooltipSubtitle = FormatTooltip(tooltipSubtitleFormat, series, HoveredDataPointPath);
+
+                builder.OpenComponent<ChartTooltip>(seq++);
+                builder.AddAttribute(seq++, "Title", tooltipTitle);
+                builder.AddAttribute(seq++, "Subtitle", tooltipSubtitle);
+                builder.AddAttribute(seq++, "Color", color);
+                builder.AddAttribute(seq++, "X", tooltipX);
+                builder.AddAttribute(seq++, "Y", tooltipY);
+                builder.CloseComponent();
+            }
+        }
+    };
+
+    private RenderFragment Chart =>@<g class="mud-charts-line-series">
+                                        @RenderChartLines()
+                                        @WithTooltipRoom(RenderTooltip(), DataPointLabelOffset)
+                                    </g>;
+}

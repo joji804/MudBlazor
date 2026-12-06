@@ -1,0 +1,39 @@
+﻿@namespace MudBlazor
+@inherits MudComponentBase
+
+@{
+    OpenRow(__builder);
+    RenderContent(__builder);
+    __builder.CloseElement();
+}
+
+@code {
+    private void RenderContent(RenderTreeBuilder __builder)
+    {
+        @if (!string.IsNullOrWhiteSpace(Icon))
+        {
+            <MudIcon Class="mud-menu-item-icon"
+                     Icon="@Icon"
+                     Color="IconColor"
+                     Disabled="GetDisabled()" />
+        }
+
+        <p class="@TextClassname">
+            @if (ChildContent is null)
+            {
+                @Label
+            }
+            else
+            {
+                @ChildContent
+            }
+        </p>
+
+        @if (ActivatesSubMenu && !HideSubMenuArrow)
+        {
+            <MudIcon Class="mud-menu-submenu-icon"
+                     Icon="@(GetRightToLeft() ? Icons.Material.Filled.ArrowLeft : Icons.Material.Filled.ArrowRight)"
+                     Disabled="GetDisabled()" />
+        }
+    }
+}

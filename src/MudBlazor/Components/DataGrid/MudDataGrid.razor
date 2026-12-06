@@ -1,0 +1,696 @@
+﻿@namespace MudBlazor
+@inherits MudComponentBase
+@typeparam T
+@using MudBlazor.Extensions
+@using MudBlazor.Resources
+@inject InternalMudLocalizer Localizer
+
+@{
+    _currentRenderFilteredItemsCache = null;
+}
+
+<CascadingValue IsFixed="true" Value="this">@Columns</CascadingValue>
+
+<CascadingValue IsFixed="true" Value="this">
+    <div @attributes="UserAttributes" class="@Classname" style="@Stylename">
+        @if (Items != null || HasServerData)
+        {
+            @if (ToolBarContent != null)
+            {
+                <MudToolBar Class="mud-table-toolbar" Style="@HeaderFooterStyle" WrapContent="@ToolBarWrapContent">
+                    @ToolBarContent
+                    @if (ShowMenuIcon)
+                    {
+                        @ToolbarMenu(this)
+                    }
+                </MudToolBar>
+            }
+            else
+            {
+                @if (ShowMenuIcon)
+                {
+                    @*Add the default toolbar.*@
+                    <MudToolBar Class="mud-table-toolbar" Style="@HeaderFooterStyle" WrapContent="@ToolBarWrapContent">
+                        <MudSpacer />
+                        @ToolbarMenu(this)
+                    </MudToolBar>
+                }
+            }
+            <div @ref=_gridElement class="@TableClass" style="@TableStyle">
+                <MudDropContainer @ref="_dropContainer" T="Column<T>" Items="@RenderedColumns" ItemsSelector="(item, dropzone) => RenderedColumnsItemsSelector(item, dropzone)" ItemDropped="ItemUpdatedAsync" CanDropClass="@DropAllowedClass" NoDropClass="@DropNotAllowedClass" ApplyDropClassesOnDragStarted="@ApplyDropClassesOnDragStarted">
+                    <ChildContent>
+                        <table @attributes="TableAttributes" class="mud-table-root" style="@TableRootStyle">
+                            @if (ColGroup != null)
+                            {
+                                <colgroup>
+                                    @ColGroup
+                                </colgroup>
+                            }
+                            <thead class="@HeadClassname">
+                                <CascadingValue Name="IsOnlyHeader" IsFixed="true" Value="true">
+                                    @Header
+                                </CascadingValue>
+                                <tr class="mud-table-row">
+                                    @foreach (var column in RenderedColumns)
+                                    {
+                                        <HeaderCell @key="column" SortDirection="@(GetColumnSortDirection(column.PropertyName))" T="T" Column="@column"></HeaderCell>
+                                    }
+                                </tr>
+                                @if (_filtersMenuVisible && FilterMode == DataGridFilterMode.Simple)
+                                {
+                                    <MudOverlay @bind-Visible="@_filtersMenuVisible" AutoClose OnClosed="@OnFiltersPanelClosed"></MudOverlay>
+                                    <tr class="mud-table-row" style="visibility: collapse; opacity: 0;overflow: hidden;">
+                                        <th colspan="@VisibleColumnSpan" class="mud-table-cell mud-filter-panel-cell">
+                                            <MudPopover UserAttributes="@FiltersPositionAttributes" Open="@_filtersMenuVisible" Paper="true" Class="filters-panel pa-2 mud-popover-position-override" OverflowBehavior="OverflowBehavior.FlipOnOpen" AnchorOrigin="Origin.TopLeft"
+                                                        TransformOrigin="Origin.TopLeft" Elevation="4" Style="width:700px;max-width:700px;" MaxHeight="400">
+                                                @* Escape from any control in the panel bubbles here, so one handler covers built-in and templated filters.
+                                                   It does not render, because every keystroke typed into the panel passes through it. *@
+                                                <div class="filters-panel-content d-contents" @onkeydown="this.AsNonRenderingEventHandler<KeyboardEventArgs>(OnFiltersPanelKeyDownAsync)">
+                                                    @if (FilterTemplate == null)
+                                                    {
+                                                        <MudStack>
+                                                            @foreach (var f in FilterDefinitions)
+                                                            {
+                                                                @Filter(f, null, f.Id == _filterDefinitionIdToFocus)
+                                                            }
+                                                        </MudStack>
+                                                        <MudButton Class="mt-2" StartIcon="@Icons.Material.Filled.Add" OnClick="@AddFilterDefinition" Color="@Color.Primary">@Localizer[LanguageResource.MudDataGrid_AddFilter]</MudButton>
+                                                        @if (HasServerData)
+                                                        {
+                                                            <MudButton Class="mt-2" StartIcon="@Icons.Material.Filled.Add" OnClick="@ApplyFiltersAsync" Color="@Color.Primary">@Localizer[LanguageResource.MudDataGrid_Apply]</MudButton>
+                                                        }
+                                                        <MudButton Class="mt-2" StartIcon="@Icons.Material.Filled.Remove" OnClick="@ClearFiltersAsync" Color="@Color.Primary">@Localizer[LanguageResource.MudDataGrid_Clear]</MudButton>
+                                                    }
+                                                    else
+                                                    {
+                                                        @FilterTemplate(this)
+                                                    }
+                                                </div>
+                                            </MudPopover>
+                                        </th>
+                                    </tr>
+                                }
+                                @if (_columnsPanelVisible)
+                                {
+                                    <MudOverlay @bind-Visible="_columnsPanelVisible" AutoClose></MudOverlay>
+                                    <tr class="mud-table-row" style="visibility: collapse; opacity: 0; overflow: hidden;">
+                                        <th colspan="@VisibleColumnSpan" class="mud-table-cell mud-filter-panel-cell">
+                                            <MudPopover UserAttributes="@ColumnsPanelPositionAttributes" Open="@_columnsPanelVisible" Paper="true" Class="@ColumnsPanelClassname" OverflowBehavior="OverflowBehavior.FlipOnOpen"
+                                                        AnchorOrigin="Origin.TopLeft"
+                                                        TransformOrigin="Origin.TopLeft" Elevation="4"
+                                                        Style="max-width:700px;" MaxHeight="400">
+                                                <MudStack Row="true" Justify="Justify.FlexEnd">
+                                                    <div style="min-width:250px">
+                                                        <MudTextField DebounceInterval="500" @bind-Value="@_columnsPanelSearch" OnDebounceIntervalElapsed="@(() => _columnsPanelDropContainer?.Refresh())"
+                                                        Adornment="Adornment.End" AdornmentIcon="@Icons.Material.Filled.Search" Margin="Margin.Dense" FullWidth="true" />
+                                                    </div>
+                                                </MudStack>
+
+                                                <MudDropContainer @ref="_columnsPanelDropContainer" T="Column<T>" Items="@RenderedColumns" ItemsSelector="(item, dropzone) => true"
+                                                ItemDisabled="@((item) => !this.ColumnsPanelReordering || IsHierarchyColumn(item))" ItemDropped="ColumnOrderUpdated">
+                                                    <ChildContent>
+                                                        <MudDropZone T="Column<T>" Class="flex-grow-1" AllowReorder=this.ColumnsPanelReordering />
+                                                    </ChildContent>
+                                                    <ItemRenderer>
+                                                        @if (string.IsNullOrEmpty(_columnsPanelSearch) || context.Title?.Contains(_columnsPanelSearch, StringComparison.InvariantCultureIgnoreCase) == true)
+                                                        {
+                                                            <MudStack Row="true" Spacing="@(Dense ? 1 : 2)" AlignItems="AlignItems.Center" Style="border-bottom: 1px solid var(--mud-palette-table-lines);">
+                                                                @if (ColumnsPanelReordering)
+                                                                {
+                                                                    <MudStack Spacing="0">
+                                                                        @if (RenderedColumns.IndexOf(context) != 0)
+                                                                        {
+                                                                            <MudIconButton Ripple="false" Icon="@Icons.Material.Filled.ArrowDropUp" Size="@Size.Small" title=@Localizer[LanguageResource.MudDataGrid_MoveUp] Disabled="@(!CanMoveColumn(context, RenderedColumns.IndexOf(context) - 1))" OnClick="@(e => ColumnUp(context))"></MudIconButton>
+                                                                        }
+                                                                        @if (RenderedColumns.IndexOf(context) != RenderedColumns.Count - 1)
+                                                                        {
+                                                                            <MudIconButton Ripple="false" Icon="@Icons.Material.Filled.ArrowDropDown" Size="@Size.Small" title=@Localizer[LanguageResource.MudDataGrid_MoveDown] Disabled="@(!CanMoveColumn(context, RenderedColumns.IndexOf(context) + 1))" OnClick="@(e => ColumnDown(context))"></MudIconButton>
+                                                                        }
+                                                                    </MudStack>
+                                                                }
+
+                                                                @if (context.GroupingState.Value)
+                                                                {
+                                                                    <MudIconButton Ripple="false" Icon="@Icons.Material.Filled.AccountTree" Size="@Size.Small" title=@Localizer[LanguageResource.MudDataGrid_Ungroup] Disabled="!context.groupable" OnClick="@(e => context.HeaderCell.UngroupColumnAsync())"></MudIconButton>
+                                                                }
+                                                                else
+                                                                {
+                                                                    <MudIconButton Ripple="false" Icon="@Icons.Material.Filled.TableRows" Size="@Size.Small" title=@Localizer[LanguageResource.MudDataGrid_Group] Disabled="!context.groupable" OnClick="@(e => context.HeaderCell.GroupColumnAsync())"></MudIconButton>
+                                                                }
+                                                                <MudSwitch T="bool" Ripple="false" Class="flex-grow-1" Color="Color.Primary" Disabled="@(!context.hideable)" Value="@context.HiddenState.Value" ValueChanged="@context.ToggleAsync" Converter="_oppositeBoolConverter" Label="@context.Title" Size="@(Dense ? Size.Small : Size.Medium)" />
+                                                                <MudSpacer />
+
+                                                                <div>
+                                                                    <MudIconButton Ripple="false" Icon="@context.DataGrid.SortIcon" Class="@context.HeaderCell.sortIconClass" Size="@Size.Small" title=@Localizer[LanguageResource.MudDataGrid_Sort] Disabled="!context.sortable" OnClick="@(e => context.HeaderCell.SortChangedAsync(e))"></MudIconButton>
+                                                                    @if (context.DataGrid.SortMode == SortMode.Multiple)
+                                                                    {
+                                                                        if (context.SortIndex < 0)
+                                                                        {
+                                                                            <span class="mud-sort-index mud-text-disabled invisible">@(context.SortIndex + 1)</span>
+                                                                        }
+                                                                        else
+                                                                        {
+                                                                            <span class="mud-sort-index mud-text-disabled">@(context.SortIndex + 1)</span>
+                                                                        }
+                                                                    }
+                                                                </div>
+
+                                                                @if (context.HeaderCell.hasFilter)
+                                                                {
+                                                                    <MudIconButton Ripple="false" Class="filter-button filtered" Icon="@context.DataGrid.FilterIconFilled" Size="@Size.Small" title=@Localizer[LanguageResource.MudDataGrid_Filter] Disabled="!context.filterable" OnClick="@context.HeaderCell.OpenFilters"></MudIconButton>
+                                                                }
+                                                                else
+                                                                {
+                                                                    <MudIconButton Ripple="false" Class="filter-button" Icon="@context.DataGrid.FilterIconEmpty" Size="@Size.Small" title=@Localizer[LanguageResource.MudDataGrid_Filter] Disabled="!context.filterable" OnClick="@context.HeaderCell.AddFilter"></MudIconButton>
+                                                                }
+
+                                                                @if (ColumnsPanelReordering)
+                                                                {
+                                                                    <MudIconButton Ripple="false" Icon="@context.DataGrid.DragIndicatorIcon" Size="@Size.Small" Class="drag-icon-options" aria-label="@Localizer[LanguageResource.MudDataGrid_ReorderColumn]"></MudIconButton>
+                                                                }
+                                                            </MudStack>
+                                                        }
+                                                    </ItemRenderer>
+                                                </MudDropContainer>
+                                                <MudStack Row="true">
+                                                    @if (Groupable)
+                                                    {
+                                                        <MudButton OnClick="@CollapseAllGroupsAsync" Color="@Color.Primary">@Localizer[LanguageResource.MudDataGrid_CollapseAllGroups]</MudButton>
+                                                        <MudButton OnClick="@ExpandAllGroupsAsync" Color="@Color.Primary">@Localizer[LanguageResource.MudDataGrid_ExpandAllGroups]</MudButton>
+                                                    }
+                                                    <MudSpacer />
+
+                                                    <MudButton OnClick="@HideAllColumnsAsync" Color="@Color.Primary">@Localizer[LanguageResource.MudDataGrid_HideAll]</MudButton>
+                                                    <MudButton OnClick="@ShowAllColumnsAsync" Color="@Color.Primary">@Localizer[LanguageResource.MudDataGrid_ShowAll]</MudButton>
+                                                </MudStack>
+                                            </MudPopover>
+                                        </th>
+                                    </tr>
+                                }
+                                @if (Filterable && FilterMode == DataGridFilterMode.ColumnFilterRow)
+                                {
+                                    <tr class="mud-table-row">
+                                        @foreach (var column in RenderedColumns)
+                                        {
+                                            <FilterHeaderCell T="T" Column="@column" />
+                                        }
+                                    </tr>
+                                }
+                                @if (Loading)
+                                {
+                                    <tr>
+                                        <th colspan="@VisibleColumnSpan" class="mud-table-loading">
+                                            <MudProgressLinear Color="@LoadingProgressColor" Class="mud-table-loading-progress" Indeterminate="true" aria-label="@Localizer[LanguageResource.MudDataGrid_Loading]" />
+                                        </th>
+                                    </tr>
+                                }
+                            </thead>
+                            <tbody class="@BodyClassname">
+                                @{
+                                    // Reading CurrentPageItems refreshes FilteredItems, and with it the grouping state, so it has to happen before IsGrouped picks which body to render.
+                                    var hasCurrentPageItems = CurrentPageItems.Any();
+                                }
+                                @if (Virtualize || hasCurrentPageItems)
+                                {
+                                    if (IsGrouped)
+                                    {
+                                        var groupItemsPage = GroupItemsPage;
+                                        var groupDefinitions = GetGroupDefinitions(_groupDefinition!, groupItemsPage);
+                                        if (!groupItemsPage.Any())
+                                        {
+                                            <tr>
+                                                <th colspan="@VisibleColumnSpan" class="mud-table-empty-row">
+                                                    <div Class="my-3">
+                                                        @NoRecordsContent
+                                                    </div>
+                                                </th>
+                                            </tr>
+                                        }
+                                        foreach (var g in groupDefinitions)
+                                        {
+                                            <DataGridGroupRow T="T" Items="@g.Grouping" 
+                                            GroupDefinition="@g"                                                             
+                                            GroupClass="@GroupClass"
+                                            GroupStyle="@GroupStyle"
+                                            GroupClassFunc="@GroupClassFunc"
+                                            GroupStyleFunc="@GroupStyleFunc"
+                                            DataGrid="this"
+                                            RowClick="@(args => OnRowClickedAsync(args.args, args.item, args.index))"
+                                            ContextRowClick="@(args => OnContextMenuClickedAsync(args.args, args.item, args.index))" />
+                                        }
+                                    }
+                                    else
+                                    {
+                                        <DataGridVirtualizeRow T="T" DataGrid="this" 
+                                        RowClick="@(args => OnRowClickedAsync(args.args, args.item, args.index))" 
+                                        ContextRowClick="@(args => OnContextMenuClickedAsync(args.args, args.item, args.index))" />
+                                    }
+                                }
+                                else if (Loading ? LoadingContent != null : NoRecordsContent != null)
+                                {
+                                    <tr>
+                                        <th colspan="@VisibleColumnSpan" class="mud-table-empty-row">
+                                            <div Class="my-3">
+                                                @if (Loading)
+                                                {
+                                                    @LoadingContent
+                                                }
+                                                else
+                                                {
+                                                    @NoRecordsContent
+                                                }
+                                            </div>
+                                        </th>
+                                    </tr>
+                                }
+                            </tbody>
+                            <tfoot class="@FootClassname">
+                                <tr class="mud-table-row">
+                                    @FooterCells(CurrentPageItems)
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </ChildContent>
+                    <ItemRenderer>
+                        @if (DragDropColumnReordering && ColumnReorderMode == DataGridDragAndDropColumnReorderMode.Insert)
+                        {
+                            var currentIndex = RenderedColumns.IndexOf(context);
+                            var isFirst = currentIndex == 0;
+                            var previousColumn = !isFirst ? RenderedColumns[currentIndex - 1] : null;
+                            var isPreZoneAllowed = (context.DragAndDropEnabled ?? true) && (previousColumn?.DragAndDropEnabled ?? true);
+
+                            <div class="d-flex position-relative" style="width: 100%; height: 100%;">
+                                <MudDropZone T="Column<T>"
+                                             Identifier="@($"{PrePrefix}{context.PropertyName}")"
+                                             AllowReorder="@isPreZoneAllowed"
+                                             Class="@GetInsertDropZoneClass("dropzone-pre")"
+                                             CanDrop="@(item => isPreZoneAllowed)" />
+                                <div style="width: 100%">
+                                    @context.HeaderCell.TableHeader()
+                                </div>
+                                @if (currentIndex == RenderedColumns.Count - 1)
+                                {
+                                    <MudDropZone T="Column<T>"
+                                                 Identifier="@($"{PostPrefix}{context.PropertyName}")"
+                                                 AllowReorder="@(context.DragAndDropEnabled ?? true)"
+                                                 Class="@GetInsertDropZoneClass("dropzone-post")"
+                                                 CanDrop="@(item => context.DragAndDropEnabled != false)" />
+                                }
+                            </div>
+                        }
+                        else
+                        {
+                            @context.HeaderCell.TableHeader()
+                        }
+                    </ItemRenderer>
+                </MudDropContainer>
+            </div>
+            @if (PagerContent != null)
+            {
+                <div class="mud-table-pagination" style="@HeaderFooterStyle">
+                    @PagerContent
+                </div>
+            }
+        }
+    </div>
+    <CascadingValue Value="true" IsFixed Name="IsNested">
+        <MudDialog Options="EditDialogOptions" Visible="_isEditFormOpen" VisibleChanged="OnEditFormVisibleChangedAsync" DefaultFocus="DefaultFocus.FirstChild">
+            <DialogContent>
+                <MudForm @ref="_editForm" FieldChanged="FormFieldChanged">
+                    @foreach (var column in RenderedColumns)
+                    {
+                        var cell = new Cell<T>(this, column, _editingItem!, _editingSourceItem!);
+
+                        if (column.EditTemplate != null)
+                        {
+                            @column.EditTemplate(cell.Context)
+                        }
+                        else
+                        {
+                            var propertyType = column.PropertyType;
+
+                            if (propertyType == typeof(string))
+                            {
+                                <MudTextField T="string" Label="@column.Title" Value="@cell._valueString" ValueChanged="@cell.StringValueChangedAsync" Margin="@Margin.Dense"
+                                Required="@column.Required" Variant="@Variant.Outlined" Disabled="@(!column.Editable || ReadOnly)" Class="mt-4" Culture="@column.Culture" />
+                            }
+                            else if (TypeIdentifier.IsNumber(propertyType))
+                            {
+                                <MudNumericField T="double?" Label="@column.Title" Value="@cell._valueNumber" ValueChanged="@cell.NumberValueChangedAsync" Margin="@Margin.Dense"
+                                Required="@column.Required" Variant="@Variant.Outlined" Disabled="@(!column.Editable || ReadOnly)" Class="mt-4" Culture="@column.Culture" Format="@column.ContentFormat" />
+                            }
+                        }
+                    }
+                </MudForm>
+            </DialogContent>
+            <DialogActions>
+                <MudButton Variant="Variant.Filled" Color="Color.Default" OnClick="@CancelEditingItemAsync" Class="px-10">@Localizer[LanguageResource.MudDataGrid_Cancel]</MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="@CommitItemChangesAsync" Class="px-10">@Localizer[LanguageResource.MudDataGrid_Save]</MudButton>
+            </DialogActions>
+        </MudDialog>
+    </CascadingValue>
+</CascadingValue>
+
+@code {
+
+    internal RenderFragment ToolbarMenu(MudDataGrid<T> dataGrid) =>
+    @<text>
+        <MudMenu Icon="@Icons.Material.Outlined.Settings" Size="Size.Small" Dense="true" AriaLabel="@Localizer[LanguageResource.MudDataGrid_Columns]">
+            <MudMenuItem OnClick="@dataGrid.OpenColumnsPanel">@Localizer[LanguageResource.MudDataGrid_Columns]</MudMenuItem>
+                @if (dataGrid.IsGrouped)
+                {
+                    <MudMenuItem OnClick="@dataGrid.ExpandAllGroupsAsync">@Localizer[LanguageResource.MudDataGrid_ExpandAllGroups]</MudMenuItem>
+                    <MudMenuItem OnClick="@dataGrid.CollapseAllGroupsAsync">@Localizer[LanguageResource.MudDataGrid_CollapseAllGroups]</MudMenuItem>
+                }
+                @if (dataGrid.HasHierarchyColumn)
+                {
+                    <MudMenuItem OnClick="@dataGrid.ExpandAllHierarchy">@Localizer[LanguageResource.MudDataGrid_ExpandAllGroups]</MudMenuItem>
+                    <MudMenuItem OnClick="@dataGrid.CollapseAllHierarchy">@Localizer[LanguageResource.MudDataGrid_CollapseAllGroups]</MudMenuItem>
+                }
+                @if (dataGrid.HasServerData)
+                {
+                    <MudMenuItem OnClick="@dataGrid.ReloadServerData">@Localizer[LanguageResource.MudDataGrid_RefreshData]</MudMenuItem>
+                }
+            </MudMenu>
+         </text>
+    ;
+
+
+
+    internal RenderFragment FooterCells(IEnumerable<T> currentItems, IEnumerable<T>? groupItems = null) =>
+        @<text>
+             @if (currentItems is not null)
+             {
+                 foreach (var column in RenderedColumns)
+                 {
+                     if (!column.HiddenState.Value)
+                     {
+                         if (column.AggregateDefinition is not null || column.GetFooterTemplate() is not null || HasFooter)
+                         {
+                             <FooterCell T="T" Column="@column" CurrentItems="@currentItems" GroupItems="@groupItems"></FooterCell>
+                         }
+                     }
+                 }
+             }
+         </text>;
+
+
+    internal RenderFragment Cell(Column<T> column, T item, int rowIndex, int colIndex) =>
+        @<text>
+             @{
+                 // For inline editing, use the editing copy if this row is being edited
+                 var effectiveItem = GetEditingItemOrSource(item);
+                 var cell = new Cell<T>(this, column, effectiveItem, item);
+                 var isInlineEditing = EditMode == DataGridEditMode.Inline && IsEditingItem(item);
+                 var cellTemplate = column.GetCellTemplate();
+                 // Determine if we should show edit mode controls:
+                 // - Column must be Editable AND not ReadOnly
+                 // - Either in Cell edit mode OR this row is being inline edited
+                 // - Must have an EditTemplate OR be a supported type (string/number)
+                 // If we have only a CellTemplate (like action buttons), always use CellTemplate
+                 var hasEditableContent = column.EditTemplate is not null ||
+                                          column.PropertyType == typeof(string) ||
+                                          column.isNumber;
+                 var showEditMode = column.Editable && !ReadOnly &&
+                                    (EditMode == DataGridEditMode.Cell || isInlineEditing) &&
+                                    hasEditableContent;
+                 var selectOnFocus = showEditMode && EditMode == DataGridEditMode.Cell && SelectOnCellEditFocus && SelectOnRowClick && !MultiSelection;
+                 var cellClickCallback = GetCellClickCallback(item, rowIndex, colIndex, column, selectOnFocus);
+                 var cellFocusCallback = selectOnFocus ? CreateCellEditFocusCallback(item) : default;
+                 var cellContextMenuClickCallback = GetCellContextMenuClickCallback(item, rowIndex, colIndex, column);
+             }
+             <td data-label="@column.Title" class="@cell.ComputedClass" style="@cell.ComputedStyle"
+                 @onclick="cellClickCallback"
+                 @onclick:stopPropagation="@(CellClick.HasDelegate || selectOnFocus)"
+                 @onfocusin="cellFocusCallback"
+                 @oncontextmenu="cellContextMenuClickCallback"
+                 @oncontextmenu:stopPropagation="@CellContextMenuClick.HasDelegate"
+                 @oncontextmenu:preventDefault="@CellContextMenuClick.HasDelegate">
+
+                 @if (showEditMode)
+                 {
+                     if (isInlineEditing)
+                     {
+                         @* An inline editor registers with the grid's own validator, which forwards it to Validator but keeps a commit scoped to the row being edited. *@
+                         <CascadingValue TValue="Interfaces.IForm" Value="@_inlineEditValidator" IsFixed="true">
+                             @EditCell(column, cell)
+                         </CascadingValue>
+                     }
+                     else
+                     {
+                         @* Cell edit mode reuses the row-level Validator cascade so a grid full of editors does not double the component count. *@
+                         @EditCell(column, cell)
+                     }
+                 }
+                 else
+                 {
+                     if (cellTemplate is not null)
+                     {
+                         @cellTemplate(cell.Context)
+                     }
+                     else if (column.Culture is not null && column.isNumber)
+                     {
+                         if (column.ContentFormat is not null)
+                         {
+                             @(((IFormattable?)cell._valueNumber)?.ToString(column.ContentFormat, column.Culture))
+                         }
+                         else
+                         {
+                             @cell._valueNumber?.ToString(column.Culture)
+                         }
+                     }
+                     else
+                     {
+                         if (column.ContentFormat is not null)
+                         {
+                             @(((IFormattable?)cell.ComputedValue)?.ToString(column.ContentFormat, column.Culture))
+                         }
+                         else if (column.Culture is not null && cell.ComputedValue is IFormattable formattable)
+                         {
+                             @formattable.ToString(null, column.Culture)
+                         }
+                         else
+                         {
+                             @cell.ComputedValue
+                         }
+                     }
+                 }
+             </td>
+         </text>;
+
+    internal RenderFragment EditCell(Column<T> column, Cell<T> cell) =>
+        @<text>
+             @if (column.EditTemplate is not null)
+             {
+                 @column.EditTemplate(cell.Context)
+             }
+             else if (column.PropertyType == typeof(string))
+             {
+                 <MudTextField T="string"
+                               Value="@cell._valueString"
+                               ValueChanged="@cell.StringValueChangedAsync"
+                               Margin="@Margin.Dense" Style="margin-top:0"
+                               Required="@column.Required"
+                               Variant="@Variant.Text" Culture="@column.Culture" />
+             }
+             else if (column.isNumber)
+             {
+                 <MudNumericField T="double?"
+                                  Value="@cell._valueNumber"
+                                  ValueChanged="@cell.NumberValueChangedAsync"
+                                  Margin="@Margin.Dense" Style="margin-top:0"
+                                  Required="@column.Required"
+                                  Variant="@Variant.Text" Culture="@column.Culture"
+                                  Format="@column.ContentFormat" />
+             }
+         </text>;
+
+    internal RenderFragment Filter(IFilterDefinition<T> filterDefinition, Column<T>? column, bool autoFocus = false) =>
+        @<text>
+            @{
+                var filter = new Filter<T>(this, filterDefinition, column);
+                var fieldType = filterDefinition.FieldType;
+            }
+            @if (column is null)
+            {
+                <MudGrid Spacing="0">
+                    <MudItem xs="1" Class="d-flex">
+                        <MudIconButton Class="remove-filter-button" Icon="@Icons.Material.Filled.Close" OnClick="@filter.RemoveFilterAsync" Size="@Size.Small" Style="align-self: flex-end" aria-label="@Localizer[LanguageResource.MudDataGrid_RemoveFilter]"></MudIconButton>
+                    </MudItem>
+                    <MudItem xs="4">
+                        <MudSelect T="Column<T>" 
+                                   Value="@filter.FilterColumn"
+                                   ValueChanged="@filter.FieldChanged"
+                                   FullWidth="true" 
+                                   Label="@Localizer[LanguageResource.MudDataGrid_Column]" 
+                                   Dense="true" 
+                                   Margin="@Margin.Dense"
+                                   Class="filter-field"
+                                   AutoFocus="@autoFocus">
+                            @foreach (var renderColumn in RenderedColumns.Where(x => x.Filterable != false))
+                            {
+                                <MudSelectItem T="Column<T>" Value="@renderColumn">@renderColumn.Title</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                    @if (filterDefinition.Column?.FilterTemplate != null)
+                    {
+                        var filterContext = CreateFilterContext(filterDefinition.Column, filterDefinition);
+                        <MudItem xs="7">
+                            @filterDefinition.Column.FilterTemplate(filterContext)
+                        </MudItem>
+                    }
+                    else
+                    {
+                        <MudItem xs="3">
+                            <MudSelect T="string" Value="@filterDefinition.Operator" ValueChanged="@filter.OperatorChanged" FullWidth="true" Label="@Localizer[LanguageResource.MudDataGrid_Operator]" Dense="true" Margin="@Margin.Dense"
+                                       Class="filter-operator">
+                                @foreach (var fieldOperator in filterDefinition.Column!.GetFilterOperators(fieldType))
+                                {
+                                    <MudSelectItem Value="@fieldOperator">@Localizer[FilterOperator.GetTranslationKeyByOperatorName(fieldOperator)]</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </MudItem>
+                        <MudItem xs="4">
+                            @if (fieldType.IsString && !(filterDefinition.Operator ?? "").EndsWith("empty"))
+                            {
+                                <MudTextField T="string" Value="@filter._valueString" ValueChanged="@filter.StringValueChanged" FullWidth="true" Label="@Localizer[LanguageResource.MudDataGrid_Value]" Placeholder="@Localizer[LanguageResource.MudDataGrid_FilterValue]" Margin="@Margin.Dense"
+                                              Immediate="true" Class="filter-input" />
+                            }
+                            else if (fieldType.IsNumber && !(filterDefinition.Operator ?? "").EndsWith("empty"))
+                            {
+                                <MudNumericField T="double?" Value="@filter._valueNumber" ValueChanged="@filter.NumberValueChanged" FullWidth="true" Label="@Localizer[LanguageResource.MudDataGrid_Value]" Placeholder="@Localizer[LanguageResource.MudDataGrid_FilterValue]" Margin="@Margin.Dense"
+                                                 Immediate="true" Class="filter-input" Culture="@filter.FilterColumn?.Culture"/>
+                            }
+                            else if (fieldType.IsEnum && filterDefinition.Operator == FilterOperator.Enum.IsAnyOf)
+                            {
+                                <MudSelect T="Enum" MultiSelection="true" SelectedValues="@filter._valueEnums" SelectedValuesChanged="@filter.EnumValuesChanged" FullWidth="true" Label="@Localizer[LanguageResource.MudDataGrid_Value]" Placeholder="@Localizer[LanguageResource.MudDataGrid_FilterValue]" Dense="true" Margin="@Margin.Dense"
+                                           Class="filter-input">
+                                    @foreach (var item in EnumExtensions.GetSafeEnumValues(fieldType.InnerType))
+                                    {
+                                        <MudSelectItem T="Enum" Value="@item">@Localizer[item]</MudSelectItem>
+                                    }
+                                </MudSelect>
+                            }
+                            else if (fieldType.IsEnum)
+                            {
+                                <MudSelect T="Enum" Value="@filter._valueEnum" ValueChanged="@filter.EnumValueChanged" FullWidth="true" Label="@Localizer[LanguageResource.MudDataGrid_Value]" Placeholder="@Localizer[LanguageResource.MudDataGrid_FilterValue]" Dense="true" Margin="@Margin.Dense"
+                                           Class="filter-input">
+                                    <MudSelectItem T="Enum" Value="@(null)"></MudSelectItem>
+                                    @foreach (var item in EnumExtensions.GetSafeEnumValues(fieldType.InnerType))
+                                    {
+                                        <MudSelectItem T="Enum" Value="@item">@Localizer[item]</MudSelectItem>
+                                    }
+                                </MudSelect>
+                            }
+                            else if (fieldType.IsBoolean)
+                            {
+                                <MudSelect T="bool?" Value="@filter._valueBool" ValueChanged="@filter.BoolValueChanged" FullWidth="true" Label="@Localizer[LanguageResource.MudDataGrid_Value]" Placeholder="@Localizer[LanguageResource.MudDataGrid_FilterValue]" Dense="true" Margin="@Margin.Dense"
+                                           Class="filter-input">
+                                    <MudSelectItem T="bool?" Value="@(null)"></MudSelectItem>
+                                    <MudSelectItem T="bool?" Value="@(true)">@Localizer[LanguageResource.MudDataGrid_True]</MudSelectItem>
+                                    <MudSelectItem T="bool?" Value="@(false)">@Localizer[LanguageResource.MudDataGrid_False]</MudSelectItem>
+                                </MudSelect>
+                            }
+                            else if (fieldType.IsDateOnly && !(filterDefinition.Operator ?? "").EndsWith("empty"))
+                            {
+                                <MudDatePicker Culture="@filter.DatePickerCulture" Date="@filter._valueDateOnlyForPicker" DateChanged="@filter.DateOnlyValueChanged" Label="@Localizer[LanguageResource.MudDataGrid_Value]" Placeholder="@Localizer[LanguageResource.MudDataGrid_FilterValue]" Margin="@Margin.Dense" Class="filter-input-date"/>
+                            }
+                            else if (fieldType.IsDateTime && !(filterDefinition.Operator ?? "").EndsWith("empty"))
+                            {
+                                <MudGrid Spacing="0">
+                                    <MudItem xs="7">
+                                        <MudDatePicker Culture="@filter.DatePickerCulture" Date="@filter._valueDateTimeForPicker" DateChanged="@filter.DateValueChanged" Label="@Localizer[LanguageResource.MudDataGrid_Value]" Placeholder="@Localizer[LanguageResource.MudDataGrid_FilterValue]" Margin="@Margin.Dense" Class="filter-input-date"/>
+                                    </MudItem>
+                                    <MudItem xs="5">
+                                        <MudTimePicker Culture="@filter.TimePickerCulture" Time="@filter._valueTime" TimeChanged="@filter.TimeValueChanged" Label="@Localizer[LanguageResource.MudDataGrid_Value]" Placeholder="@Localizer[LanguageResource.MudDataGrid_FilterValue]" Margin="@Margin.Dense" Class="filter-input-time" />
+                                    </MudItem>
+                                </MudGrid>
+                            }
+                            else if (fieldType.IsGuid)
+                            {
+                                <MudTextField T="Guid?" Value="@filter._valueGuid" ValueChanged="@filter.GuidValueChanged" FullWidth="true" Label="@Localizer[LanguageResource.MudDataGrid_Value]" Placeholder="@Localizer[LanguageResource.MudDataGrid_FilterValue]" Margin="@Margin.Dense"
+                                              Immediate="true" Class="filter-input"/>
+                            }
+                        </MudItem>
+                    }
+                </MudGrid>
+            }
+            else
+            {
+                <MudGrid Spacing="0">
+                    <MudItem xs="12">
+                        <MudSelect T="string" Value="@filterDefinition.Operator" ValueChanged="@filter.SetOperator" FullWidth="true" Dense="true" Margin="@Margin.Dense"
+                                   Class="filter-operator">
+                            @foreach (var o in column.GetFilterOperators(fieldType))
+                            {
+                                <MudSelectItem Value="@o">@Localizer[FilterOperator.GetTranslationKeyByOperatorName(o)]</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="12">
+                        @if (fieldType.IsString && !(filterDefinition.Operator ?? "").EndsWith("empty"))
+                        {
+                            <MudTextField T="string" Value="@filter._valueString" ValueChanged="@filter.StringValueChanged" FullWidth="true" Placeholder="@Localizer[LanguageResource.MudDataGrid_FilterValue]" Margin="@Margin.Dense"
+                                          Immediate="true" Class="filter-input" AutoFocus="true" OnKeyDown="@filter.KeyDown"/>
+                        }
+                        else if (fieldType.IsNumber && !(filterDefinition.Operator ?? "").EndsWith("empty"))
+                        {
+                            <MudNumericField T="double?" Value="@filter._valueNumber" ValueChanged="@filter.NumberValueChanged" FullWidth="true" Placeholder="@Localizer[LanguageResource.MudDataGrid_FilterValue]" Margin="@Margin.Dense"
+                                             Immediate="true" Class="filter-input" Culture="@filter.FilterColumn?.Culture" AutoFocus="true" OnKeyDown="@filter.KeyDown"/>
+                        }
+                        else if (fieldType.IsEnum && filterDefinition.Operator == FilterOperator.Enum.IsAnyOf)
+                        {
+                            <MudSelect T="Enum" MultiSelection="true" SelectedValues="@filter._valueEnums" SelectedValuesChanged="@filter.EnumValuesChanged" FullWidth="true" Placeholder="@Localizer[LanguageResource.MudDataGrid_FilterValue]" Dense="true" Margin="@Margin.Dense"
+                                       Class="filter-input">
+                                @foreach (var item in EnumExtensions.GetSafeEnumValues(fieldType.InnerType))
+                                {
+                                    <MudSelectItem T="Enum" Value="@item">@Localizer[item]</MudSelectItem>
+                                }
+                            </MudSelect>
+                        }
+                        else if (fieldType.IsEnum)
+                        {
+                            <MudSelect T="Enum" Value="@filter._valueEnum" ValueChanged="@filter.EnumValueChanged" FullWidth="true" Placeholder="@Localizer[LanguageResource.MudDataGrid_FilterValue]" Dense="true" Margin="@Margin.Dense"
+                                       Class="filter-input">
+                                <MudSelectItem T="Enum" Value="@(null)"></MudSelectItem>
+                                @foreach (var item in EnumExtensions.GetSafeEnumValues(fieldType.InnerType))
+                                {
+                                    <MudSelectItem T="Enum" Value="@item">@Localizer[item]</MudSelectItem>
+                                }
+                            </MudSelect>
+                        }
+                        else if (fieldType.IsBoolean)
+                        {
+                            <MudSelect T="bool?" Value="@filter._valueBool" ValueChanged="@filter.BoolValueChanged" FullWidth="true" Placeholder="@Localizer[LanguageResource.MudDataGrid_FilterValue]" Dense="true" Margin="@Margin.Dense"
+                                       Class="filter-input">
+                                <MudSelectItem T="bool?" Value="@(null)"></MudSelectItem>
+                                <MudSelectItem T="bool?" Value="@(true)">@Localizer[LanguageResource.MudDataGrid_True]</MudSelectItem>
+                                <MudSelectItem T="bool?" Value="@(false)">@Localizer[LanguageResource.MudDataGrid_False]</MudSelectItem>
+                            </MudSelect>
+                        }
+                        else if (fieldType.IsDateOnly && !(filterDefinition.Operator ?? "").EndsWith("empty"))
+                        {
+                            <MudDatePicker Culture="@filter.DatePickerCulture" Date="@filter._valueDateOnlyForPicker" DateChanged="@filter.DateOnlyValueChanged" Placeholder="@Localizer[LanguageResource.MudDataGrid_FilterValue]" Margin="@Margin.Dense" Class="filter-input-date"/>
+                        }
+                        else if (fieldType.IsDateTime && !(filterDefinition.Operator ?? "").EndsWith("empty"))
+                        {
+                            <MudGrid Spacing="0">
+                                <MudItem xs="7">
+                                    <MudDatePicker Culture="@filter.DatePickerCulture" Date="@filter._valueDateTimeForPicker" DateChanged="@filter.DateValueChanged" Placeholder="@Localizer[LanguageResource.MudDataGrid_FilterValue]" Margin="@Margin.Dense" Class="filter-input-date"/>
+                                </MudItem>
+                                <MudItem xs="5">
+                                    <MudTimePicker Culture="@filter.TimePickerCulture" Time="@filter._valueTime" TimeChanged="@filter.TimeValueChanged" Placeholder="@Localizer[LanguageResource.MudDataGrid_FilterValue]" Margin="@Margin.Dense" Class="filter-input-time"/>
+                                </MudItem>
+                            </MudGrid>
+                        }
+                        else if (fieldType.IsGuid)
+                        {
+                            <MudTextField T="Guid?" Value="@filter._valueGuid" ValueChanged="@filter.GuidValueChanged" FullWidth="true" Placeholder="@Localizer[LanguageResource.MudDataGrid_FilterValue]" Margin="@Margin.Dense"
+                                          Immediate="true" Class="filter-input" AutoFocus="true" OnKeyDown="@filter.KeyDown"/>
+                        }
+                    </MudItem>
+                </MudGrid>
+            }
+         </text>;
+}
